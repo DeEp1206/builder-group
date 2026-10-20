@@ -192,3 +192,51 @@ class Transaction(models.Model):
 
     class Meta:
         ordering = ["-date", "-id"]
+
+
+class CashHandover(models.Model):
+    class Status(models.TextChoices):
+        PENDING_MANAGER = "pending_manager", "Waiting for manager"
+        WITH_MANAGER = "with_manager", "Received by manager"
+        PENDING_OWNER = "pending_owner", "Waiting for owner"
+        COMPLETE = "complete", "Received by owner"
+
+    site = models.ForeignKey(Site, on_delete=models.PROTECT, related_name="cash_handovers")
+    # Nullable for legacy per-customer handovers; new rows represent a daily batch.
+    booking = models.ForeignKey(Booking, null=True, blank=True, on_delete=models.PROTECT, related_name="cash_handovers")
+    date = models.DateField(default=date.today)
+    amount = models.DecimalField(max_digits=14, decimal_places=2)
+    manager = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="cash_handovers_assigned")
+    source_handovers = models.ManyToManyField("self", symmetrical=False, blank=True, related_name="forwarded_batches")
+    method = models.CharField(max_length=10, default="cash", choices=[
+        ("cash", "Cash"), ("bank", "Bank"), ("upi", "UPI"), ("cheque", "Cheque")])
+    notes = models.CharField(max_length=255, blank=True)
+    status = models.CharField(max_length=20, choices=Status.choices, default=Status.PENDING_MANAGER)
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name="cash_handovers_created")
+    manager_received_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="cash_handovers_received_as_manager")
+    manager_received_at = models.DateTimeField(null=True, blank=True)
+    owner_received_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="cash_handovers_received_as_owner")
+    owner_received_at = models.DateTimeField(null=True, blank=True)
+    transaction = models.OneToOneField(Transaction, null=True, blank=True, on_delete=models.SET_NULL, related_name="cash_handover")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-date", "-id"]
+
+
+class CashCollection(models.Model):
+    """An individual customer payment awaiting inclusion in a daily cash handover."""
+    booking = models.ForeignKey(Booking, on_delete=models.PROTECT, related_name="cash_collections")
+    site = models.ForeignKey(Site, on_delete=models.PROTECT, related_name="cash_collections")
+    date = models.DateField(default=date.today)
+    amount = models.DecimalField(max_digits=14, decimal_places=2)
+    method = models.CharField(max_length=10, default="cash", choices=[
+        ("cash", "Cash"), ("bank", "Bank"), ("upi", "UPI"), ("cheque", "Cheque")])
+    notes = models.CharField(max_length=255, blank=True)
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name="cash_collections_created")
+    handover = models.ForeignKey(CashHandover, null=True, blank=True, on_delete=models.SET_NULL, related_name="collections")
+    transaction = models.OneToOneField(Transaction, null=True, blank=True, on_delete=models.SET_NULL, related_name="cash_collection")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-date", "-id"]

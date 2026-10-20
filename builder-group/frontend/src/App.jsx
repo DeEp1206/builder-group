@@ -6,7 +6,7 @@ import Dashboard from "./Dashboard";
 import Login from "./Login";
 import CustomerPortal from "./CustomerPortal";
 import AccountRequestsPage from "./AccountRequestsPage";
-import { BookingsPage, CustomersPage, DuesPage, FinancePage, SitesPage, UnitsPage, VisitsPage } from "./pages";
+import { BookingsPage, CashHandoversPage, CustomersPage, DuesPage, FinancePage, SitesPage, UnitsPage, VisitsPage } from "./pages";
 
 const ALL = ["owner", "manager", "sales", "accounts"];
 const NAV = [
@@ -16,6 +16,7 @@ const NAV = [
   ["/customers", "Customers", ALL, <CustomersPage />],
   ["/visits", "Visits & follow-ups", ["owner", "manager", "sales"], <VisitsPage />],
   ["/bookings", "Bookings", ALL, <BookingsPage />],
+  ["/cash-handovers", "Collections & handovers", ["owner", "manager", "sales"], <CashHandoversPage />],
   ["/installments", "Installments", ["owner", "manager", "sales", "accounts"], <DuesPage />],
   ["/finance", "Income & expenses", ["owner", "manager", "accounts"], <FinancePage />],
   ["/account-requests", "Access requests", ["owner"], <AccountRequestsPage />],

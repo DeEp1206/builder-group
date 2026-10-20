@@ -302,6 +302,124 @@ export const DuesPage = () => (
   />
 );
 
+export const CashHandoversPage = () => {
+  const { user } = useAuth();
+  const [sites, setSites] = useState([]); const [bookings, setBookings] = useState([]);
+  const [handoverRows, setHandoverRows] = useState([]); const [managers, setManagers] = useState([]);
+  const [summary, setSummary] = useState({ collections: [], collection_total: 0, expenses: [], expense_total: 0, cash_expense_total: 0, pending_expense_total: 0, manager_receipts: [], manager_cash_received_total: 0, manager_cash_expense_total: 0, sales_cash_expense_total: 0 });
+  const [site, setSite] = useState(""); const [day, setDay] = useState(new Date().toISOString().slice(0, 10));
+  const [payment, setPayment] = useState({ booking: "", amount: "", method: "cash", notes: "" });
+  const [manager, setManager] = useState(""); const [handoverAmount, setHandoverAmount] = useState("0"); const [error, setError] = useState(""); const [busy, setBusy] = useState(false);
+  const loadBase = useCallback(async () => {
+    try { const [siteRows, bookingRows] = await Promise.all([api("/sites/"), api("/bookings/")]); setSites(siteRows); setBookings(bookingRows); if (!site && siteRows.length) setSite(String(siteRows[0].id)); }
+    catch (e) { setError(e.message); }
+  }, [site]);
+  useEffect(() => { loadBase(); }, [loadBase]);
+  const refresh = useCallback(async () => {
+    if (!site || !day) return;
+    try {
+      const [daily, rows, managerRows] = await Promise.all([
+        api(`/cash-collections/daily-summary/?site=${site}&date=${day}`),
+        api(`/cash-handovers/?site=${site}&date=${day}`),
+        api(`/cash-handovers/managers/?site=${site}`),
+      ]);
+      setSummary(daily); setHandoverRows(rows); setManagers(managerRows);
+    } catch (e) { setError(e.message); }
+  }, [site, day]);
+  useEffect(() => { refresh(); }, [refresh]);
+  useEffect(() => {
+    const unhandedTotal = summary.collections.filter((c) => !c.handed_over).reduce((sum, c) => sum + Number(c.amount), 0);
+    const received = user.role === "manager" ? Number(summary.manager_cash_received_total || 0) : unhandedTotal;
+    const expenses = user.role === "manager" ? Number(summary.manager_cash_expense_total || 0) : Number(summary.sales_cash_expense_total || 0);
+    setHandoverAmount(String(Math.max(0, received - expenses)));
+  }, [summary.collections, summary.manager_cash_received_total, summary.manager_cash_expense_total, summary.sales_cash_expense_total, user.role]);
+  const siteBookings = bookings.filter((b) => String(b.site) === site && Number(b.dues) > 0);
+  const labels = { pending_manager: "Waiting for manager", with_manager: "Received by manager", pending_owner: "Waiting for owner", complete: "Received by owner" };
+  const run = async (path, body) => { setError(""); setBusy(true); try { await api(path, { method: "POST", body }); await refresh(); } catch (e) { setError(e.message); } finally { setBusy(false); } };
+  const addPayment = async (event) => {
+    event.preventDefault(); setError(""); setBusy(true);
+    try { await api("/cash-collections/", { method: "POST", body: { ...payment, booking: Number(payment.booking), amount: Number(payment.amount), date: day } }); setPayment({ booking: "", amount: "", method: "cash", notes: "" }); await refresh(); }
+    catch (e) { setError(e.message); } finally { setBusy(false); }
+  };
+  const submitHandover = (event) => {
+    event.preventDefault();
+    const body = { site: Number(site), date: day, amount: Number(handoverAmount) };
+    if (user.role === "sales") body.manager = Number(manager);
+    run("/cash-handovers/", body);
+  };
+  const unhanded = summary.collections.filter((c) => !c.handed_over).length;
+  const flowSteps = user.role === "sales"
+    ? ["Record customer payments", "Log your cash expenses", "Hand the net amount to your Manager"]
+    : user.role === "manager"
+      ? ["Confirm Sales cash received", "Log site cash expenses", "Hand the net amount to the Owner"]
+      : ["Review the Manager's daily handover", "Confirm the amount received"];
+  return <section className="daily-cash-page">
+    <header className="page-head daily-cash-heading"><div><span className="daily-cash-eyebrow">CASH DESK · {user.role.toUpperCase()}</span><h2>Daily cash</h2><p className="muted">Follow collections, expenses, and the end-of-day handover for one project and date.</p></div>
+      <div className="daily-cash-filters"><label>Site<select value={site} onChange={(e) => setSite(e.target.value)}>{sites.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></label><label>Date<input type="date" value={day} onChange={(e) => setDay(e.target.value)} /></label></div>
+    </header>
+    {error && <p className="error" role="alert">{error}</p>}
+    <div className="cash-flow-steps">{flowSteps.map((step, index) => <div className="cash-flow-step" key={step}><span>{index + 1}</span><strong>{step}</strong></div>)}</div>
+    <div className="daily-cash-totals">
+      {user.role === "manager" ? <>
+        <article className="cash-total-in"><span>Received from Sales</span><strong>{inr(summary.manager_cash_received_total)}</strong><small>{summary.manager_receipts.length} confirmed batch{summary.manager_receipts.length === 1 ? "" : "es"}</small></article>
+        <article className="cash-total-out"><span>Manager cash expenses</span><strong>{inr(summary.manager_cash_expense_total)}</strong><small>Approved entries for this site and date</small></article>
+        <article className="cash-total-net"><span>Suggested amount to Owner</span><strong>{inr(Math.max(0, Number(summary.manager_cash_received_total || 0) - Number(summary.manager_cash_expense_total || 0)))}</strong><small>Received minus manager cash expenses</small></article>
+      </> : <>
+        <article className="cash-total-in"><span>Customer payments</span><strong>{inr(summary.collection_total)}</strong><small>{summary.collections.length} payment{summary.collections.length === 1 ? "" : "s"} recorded</small></article>
+        <article className="cash-total-out"><span>Approved expenses</span><strong>{inr(summary.expense_total)}</strong><small>{inr(summary.pending_expense_total)} pending approval</small></article>
+        <article className="cash-total-net"><span>{user.role === "owner" ? "Net site activity" : "Unhanded payments"}</span><strong>{user.role === "owner" ? inr(Number(summary.collection_total) - Number(summary.expense_total)) : inr(summary.collections.filter((c) => !c.handed_over).reduce((sum, c) => sum + Number(c.amount), 0))}</strong><small>{user.role === "owner" ? "Payments minus approved expenses" : `${unhanded} payment${unhanded === 1 ? "" : "s"} not yet handed over`}</small></article>
+      </>}
+    </div>
+    <div className="cash-entry-grid">
+    {user.role === "sales" && <>
+      <form className="form daily-cash-form cash-action-card" onSubmit={addPayment}><div className="cash-action-heading"><span className="cash-action-icon">＋</span><div><h3>Record customer payment</h3><p>Link the amount received to the customer's booked home.</p></div></div>
+        <label>Customer · home<select required value={payment.booking} onChange={(e) => setPayment({ ...payment, booking: e.target.value })}><option value="">Choose a booked home</option>{siteBookings.map((b) => <option key={b.id} value={b.id}>{b.customer_name} · {b.unit_label} · due {inr(b.dues)}</option>)}</select></label>
+        <label>Amount received (₹)<input type="number" min="0.01" step="0.01" required value={payment.amount} onChange={(e) => setPayment({ ...payment, amount: e.target.value })} /></label>
+        <label>Payment method<select value={payment.method} onChange={(e) => setPayment({ ...payment, method: e.target.value })}><option value="cash">Cash</option><option value="upi">UPI</option><option value="bank">Bank transfer</option><option value="cheque">Cheque</option></select></label>
+        <label>Note (optional)<input value={payment.notes} onChange={(e) => setPayment({ ...payment, notes: e.target.value })} /></label>
+        <button className="primary" disabled={busy || !site}>Add payment</button>
+      </form>
+    </>}
+    {["sales", "manager"].includes(user.role) && <form className="form daily-expense-form cash-action-card" onSubmit={async (event) => {
+      event.preventDefault(); setError(""); setBusy(true);
+      const formNode = event.currentTarget;
+      const form = new FormData(formNode);
+      try {
+        await api("/transactions/", { method: "POST", body: { site: Number(site), date: day, kind: "out", category: form.get("category"), amount: Number(form.get("amount")), method: form.get("method"), remarks: form.get("remarks") } });
+        formNode.reset(); await refresh();
+      } catch (e) { setError(e.message); } finally { setBusy(false); }
+    }}><div className="cash-action-heading"><span className="cash-action-icon">−</span><div><h3>Record a cash expense</h3><p>Log what you spent. Your name and date are recorded automatically.</p></div></div>
+      <label>Expense type<select name="category" required><option value="">Choose expense</option>{["Cement", "Steel", "Sand", "Labour", "Contractor", "Machinery", "Transport", "Electricity", "Office", "Other"].map((x) => <option key={x}>{x}</option>)}</select></label>
+      <label>Amount used (₹)<input name="amount" type="number" min="0.01" step="0.01" required /></label>
+      <label>Paid by<select name="method"><option value="cash">Cash</option><option value="upi">UPI</option><option value="bank">Bank transfer</option><option value="cheque">Cheque</option></select></label>
+      <label>What was it used for?<input name="remarks" maxLength="255" placeholder="Short reason or detail" /></label>
+      <button className="primary" disabled={busy || !site}>Save expense (no approval required)</button>
+    </form>}
+    </div>
+    <section className="resource-table-wrap"><h3>Customer payments for this site and date</h3><div className="table-scroll"><table><thead><tr><th>Customer</th><th>Mobile</th><th>Home</th><th>Method</th><th>Amount</th><th>Note / entered by</th><th>Handover</th></tr></thead><tbody>
+      {summary.collections.length ? summary.collections.map((c) => <tr key={c.id}><td>{c.customer}</td><td>{c.phone}</td><td>{c.home}</td><td>{c.method}</td><td>{inr(c.amount)}</td><td>{c.notes || c.entered_by}</td><td>{c.handed_over ? "Included in batch" : "Not handed over"}</td></tr>) : <tr><td colSpan="7">No payments recorded for this date.</td></tr>}
+    </tbody></table></div></section>
+    <section className="resource-table-wrap daily-expenses"><h3>Site expenses for this date <small>(cash expenses by you reduce your suggested handover)</small></h3><div className="table-scroll"><table><thead><tr><th>Expense</th><th>Details</th><th>Used by</th><th>Status</th><th>Amount</th></tr></thead><tbody>
+      {summary.expenses.length ? summary.expenses.map((x, i) => <tr key={`${x.category}-${i}`}><td>{x.category}</td><td>{x.remarks || "—"}</td><td>{x.used_by || "Unknown"}</td><td>{x.status === "approved" ? "Approved" : "Pending approval"}</td><td>{inr(x.amount)}</td></tr>) : <tr><td colSpan="5">No expenses recorded for this date.</td></tr>}
+    </tbody></table></div></section>
+    {user.role === "sales" && <form className="form daily-handover-form cash-handover-card" onSubmit={submitHandover}><div className="cash-action-heading"><span className="cash-action-icon">↗</span><div><h3>End-of-day handover to Manager</h3><p>Enter the cash physically handed over. The Manager will confirm receipt.</p></div></div><p className="muted">{unhanded} payment{unhanded === 1 ? "" : "s"} · collected {inr(summary.collections.filter((c) => !c.handed_over).reduce((sum, c) => sum + Number(c.amount), 0))} · my cash expenses {inr(summary.sales_cash_expense_total)}</p>
+      <label>Cash amount handed to manager (₹)<input type="number" min="0" max={summary.collections.filter((c) => !c.handed_over).reduce((sum, c) => sum + Number(c.amount), 0)} step="0.01" required value={handoverAmount} onChange={(e) => setHandoverAmount(e.target.value)} /></label>
+      <label>Site manager<select required value={manager} onChange={(e) => setManager(e.target.value)}><option value="">Choose manager</option>{managers.map((m) => <option key={m.id} value={m.id}>{m.username}</option>)}</select></label>
+      <button className="primary" disabled={busy || !unhanded || !manager || Number(handoverAmount) < 0}>Submit handover for manager receipt</button>
+    </form>}
+    {user.role === "manager" && <form className="form daily-handover-form cash-handover-card" onSubmit={submitHandover}><div className="cash-action-heading"><span className="cash-action-icon">↗</span><div><h3>End-of-day handover to Owner</h3><p>Enter the cash physically handed over. The Owner will confirm receipt.</p></div></div><p className="muted">{summary.manager_receipts.length} Sales handover{summary.manager_receipts.length === 1 ? "" : "s"} received · total {inr(summary.manager_cash_received_total)} · site manager cash expenses {inr(summary.manager_cash_expense_total)}</p>
+      <label>Cash amount handed to owner (₹)<input type="number" min="0" max={summary.manager_cash_received_total} step="0.01" required value={handoverAmount} onChange={(e) => setHandoverAmount(e.target.value)} /></label>
+      <button className="primary" disabled={busy || !summary.manager_receipts.length || Number(handoverAmount) < 0}>Submit daily handover to owner</button>
+    </form>}
+    <section className="resource-table-wrap"><h3>Handover approvals</h3><div className="table-scroll"><table><thead><tr><th>Date</th><th>Site</th><th>Responsible manager</th><th>Payments / batches</th><th>Collected / received</th><th>Handed over</th><th>Status</th><th>Action</th></tr></thead><tbody>
+      {handoverRows.length ? handoverRows.map((h) => <tr key={h.id}><td>{h.date}</td><td>{h.site_name}</td><td>{h.manager_name || "—"}</td><td>{h.collection_count}</td><td>{inr(h.total_collected)}</td><td>{inr(h.amount)}</td><td><span className={`handover-status handover-${h.status}`}>{labels[h.status] || h.status}</span></td><td>
+        {user.role === "manager" && String(h.manager) === String(user.id) && h.status === "pending_manager" && <button disabled={busy} onClick={() => run(`/cash-handovers/${h.id}/confirm-manager-receipt/`)}>Confirm cash received</button>}
+        {user.role === "owner" && h.status === "pending_owner" && <button disabled={busy} onClick={() => run(`/cash-handovers/${h.id}/confirm-owner-receipt/`)}>Confirm owner receipt</button>}
+      </td></tr>) : <tr><td colSpan="8">No handovers for this site and date.</td></tr>}
+    </tbody></table></div></section>
+  </section>;
+};
+
 export const FinancePage = () => {
   const [transactions, setTransactions] = useState([]);
   const captureRows = useCallback((items) => setTransactions(items), []);
@@ -330,7 +448,7 @@ export const FinancePage = () => {
       { name: "site", label: "Site", fk: SITE_FK, required: true },
       { name: "date", label: "Date", type: "date", required: true },
       { name: "kind", label: "Money in or out", required: true, options: [["in", "Money in"], ["out", "Money out"]] },
-      { name: "category", label: "Category", required: true, options: ["Booking amount", "Installment", "Other income", "Cement", "Steel",
+      { name: "category", label: "Category", required: true, options: ["Booking amount", "Installment", "Customer collection", "Other income", "Cement", "Steel",
         "Sand", "Labour", "Contractor", "Machinery", "Transport", "Electricity", "Office", "Other"].map((c) => [c, c]) },
       { name: "amount", label: "Amount (₹)", type: "number", required: true },
       { name: "method", label: "Payment method", required: true, options: [["bank", "Bank"], ["cash", "Cash"], ["upi", "UPI"], ["cheque", "Cheque"]] },

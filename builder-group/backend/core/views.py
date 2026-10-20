@@ -17,9 +17,9 @@ from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from .models import Booking, Customer, Installment, Profile, Property, Role, Site, Transaction, Visit
+from .models import Booking, CashCollection, CashHandover, Customer, Installment, Profile, Property, Role, Site, Transaction, Visit
 from .permissions import RolePermission, site_ids, user_role
-from .serializers import (BookingSerializer, CustomerSerializer, InstallmentSerializer,
+from .serializers import (BookingSerializer, CashCollectionSerializer, CashHandoverSerializer, CustomerSerializer, InstallmentSerializer,
                           PropertySerializer, SiteSerializer, TransactionSerializer, VisitSerializer)
 
 O, M, S, A = Role.OWNER, Role.MANAGER, Role.SALES, Role.ACCOUNTS
@@ -232,14 +232,19 @@ class TransactionViewSet(ScopedViewSet):
     serializer_class = TransactionSerializer
     filter_fields = ["site", "kind", "status"]
     read_roles = [O, M, A]
-    write_roles = [O, M, A]
+    write_roles = [O, M, S, A]
     edit_roles = [O]  # financial corrections are owner-only
 
     def perform_create(self, serializer):
         self.check_site(serializer.validated_data["site"])
         d = serializer.validated_data
+        role = user_role(self.request.user)
+        if role == S and d["kind"] != "out":
+            raise PermissionDenied("Sales staff can record expenses here, but cannot add income transactions.")
         big_expense = d["kind"] == "out" and d["amount"] > settings.APPROVAL_THRESHOLD
-        needs_approval = big_expense and user_role(self.request.user) not in (O, M)
+        # Sales and managers are recording cash they have already spent from their daily funds.
+        # Those entries are visible in the daily reconciliation immediately.
+        needs_approval = big_expense and role not in (O, M, S)
         serializer.save(created_by=self.request.user, status="pending" if needs_approval else "approved")
 
     @action(detail=True, methods=["post"])
@@ -251,6 +256,189 @@ class TransactionViewSet(ScopedViewSet):
         return Response(TransactionSerializer(t).data)
 
 
+
+
+class CashHandoverViewSet(ScopedViewSet):
+    queryset = CashHandover.objects.select_related(
+        "site", "booking__customer", "booking__site", "booking__unit", "created_by",
+        "manager", "manager_received_by", "owner_received_by", "transaction",
+    )
+    serializer_class = CashHandoverSerializer
+    filter_fields = ["site", "status", "date"]
+    read_roles = [O, M, S]
+    write_roles = [O, M, S]
+    edit_roles = []
+
+    def get_queryset(self):
+        queryset = super().get_queryset()
+        if user_role(self.request.user) == S:
+            queryset = queryset.filter(created_by=self.request.user)
+        return queryset
+
+    def perform_create(self, serializer):
+        data = serializer.validated_data
+        site = data.get("site")
+        day = data.get("date", date.today())
+        self.check_site(site)
+        role = user_role(self.request.user)
+        if role == S:
+            manager = data.get("manager")
+            if manager is None or not Profile.objects.filter(user=manager, role=M, approval_status="approved", sites=site).exists():
+                raise ValidationError({"manager": "Choose an approved manager assigned to this site."})
+            receipts = CashCollection.objects.filter(site=site, date=day, created_by=self.request.user, handover__isnull=True)
+            total = receipts.aggregate(total=Sum("amount"))["total"] or Decimal("0")
+            if total <= 0:
+                raise ValidationError("There are no unhanded customer collections for this site and date.")
+            amount = data.get("amount")
+            if amount is None or amount < 0 or amount > total:
+                raise ValidationError({"amount": f"Enter a handover amount from ₹0 to ₹{total} collected."})
+            with dbtx.atomic():
+                handover = serializer.save(site=site, date=day, manager=manager, amount=amount,
+                    created_by=self.request.user, status=CashHandover.Status.PENDING_MANAGER)
+                receipts.update(handover=handover)
+        elif role == M:
+            # The site manager combines all sales batches received at this site, then
+            # makes one end-of-day handover to the owner for the site.
+            if not Profile.objects.filter(user=self.request.user, role=M, approval_status="approved", sites=site).exists():
+                raise PermissionDenied("You must be an approved manager assigned to this site.")
+            sources = CashHandover.objects.filter(site=site, date=day,
+                status=CashHandover.Status.WITH_MANAGER, forwarded_batches__isnull=True)
+            received = sources.aggregate(total=Sum("amount"))["total"] or Decimal("0")
+            if not sources.exists():
+                raise ValidationError("There are no sales handovers awaiting your end-of-day owner transfer.")
+            amount = data.get("amount")
+            if amount is None or amount < 0 or amount > received:
+                raise ValidationError({"amount": f"Enter an owner handover from ₹0 to ₹{received} received."})
+            with dbtx.atomic():
+                outgoing = serializer.save(site=site, date=day, manager=self.request.user, amount=amount,
+                    created_by=self.request.user, status=CashHandover.Status.PENDING_OWNER,
+                    manager_received_by=self.request.user, manager_received_at=timezone.now())
+                outgoing.source_handovers.set(sources)
+        else:
+            raise PermissionDenied("Only Sales and the assigned Manager can submit daily cash handovers.")
+
+    @action(detail=False, methods=["get"], url_path="managers")
+    def managers(self, request):
+        require_roles(request, O, M, S)
+        try:
+            site_id = int(request.query_params["site"])
+        except (KeyError, ValueError):
+            raise ValidationError({"site": "Select a site first."})
+        self.check_site(Site.objects.get(pk=site_id))
+        profiles = Profile.objects.filter(role=M, approval_status="approved", sites__id=site_id).select_related("user").order_by("user__username")
+        return Response([{"id": p.user_id, "username": p.user.get_full_name() or p.user.username} for p in profiles])
+
+    def record_collection(self, collection, approver):
+        booking = Booking.objects.select_for_update().get(pk=collection.booking_id)
+        if collection.amount > booking.dues:
+            raise ValidationError(f"Collection for {booking.customer.name} exceeds their remaining balance of ₹{booking.dues}.")
+        entry = Transaction.objects.create(
+            site=collection.site, booking=booking, date=collection.date, kind="in",
+            category="Customer collection", amount=collection.amount, method=collection.method,
+            remarks=f"Customer collection from {booking.customer.name}; daily handover #{collection.handover_id}",
+            status="approved", created_by=collection.created_by, approved_by=approver,
+        )
+        still_to_allocate = collection.amount
+        for installment in booking.installments.filter(amount__gt=F("paid_amount")).order_by("due_date", "id"):
+            if still_to_allocate <= 0:
+                break
+            paid = min(still_to_allocate, installment.remaining)
+            installment.paid_amount += paid
+            installment.save(update_fields=["paid_amount"])
+            still_to_allocate -= paid
+        collection.transaction = entry
+        collection.save(update_fields=["transaction"])
+        return entry
+
+    @action(detail=True, methods=["post"], url_path="confirm-manager-receipt")
+    def confirm_manager_receipt(self, request, pk=None):
+        require_roles(request, M)
+        handover = self.get_object()
+        if handover.status != CashHandover.Status.PENDING_MANAGER or handover.manager_id != request.user.id:
+            raise ValidationError("This collection is not waiting for manager receipt.")
+        with dbtx.atomic():
+            for collection in handover.collections.select_related("booking").all():
+                self.record_collection(collection, request.user)
+            handover.status = CashHandover.Status.WITH_MANAGER
+            handover.manager_received_by = request.user
+            handover.manager_received_at = timezone.now()
+            handover.save(update_fields=["status", "manager_received_by", "manager_received_at"])
+        return Response(CashHandoverSerializer(handover).data)
+
+    @action(detail=True, methods=["post"], url_path="confirm-owner-receipt")
+    def confirm_owner_receipt(self, request, pk=None):
+        require_roles(request, O)
+        handover = self.get_object()
+        if handover.status != CashHandover.Status.PENDING_OWNER:
+            raise ValidationError("This handover is not waiting for owner receipt.")
+        with dbtx.atomic():
+            handover.status = CashHandover.Status.COMPLETE
+            handover.owner_received_by = request.user
+            handover.owner_received_at = timezone.now()
+            handover.save(update_fields=["status", "owner_received_by", "owner_received_at"])
+            sources = handover.source_handovers.all()
+            sources.update(status=CashHandover.Status.COMPLETE, owner_received_by=request.user, owner_received_at=timezone.now())
+        return Response(CashHandoverSerializer(handover).data)
+
+
+class CashCollectionViewSet(ScopedViewSet):
+    queryset = CashCollection.objects.select_related("site", "booking__customer", "booking__unit", "created_by", "handover")
+    serializer_class = CashCollectionSerializer
+    filter_fields = ["site", "date"]
+    read_roles = [O, M, S]
+    write_roles = [S]
+    edit_roles = []
+
+    def get_queryset(self):
+        qs = super().get_queryset()
+        if user_role(self.request.user) == S:
+            qs = qs.filter(created_by=self.request.user)
+        return qs
+
+    def perform_create(self, serializer):
+        booking = serializer.validated_data["booking"]
+        self.check_site(booking.site)
+        amount = serializer.validated_data["amount"]
+        pending = CashCollection.objects.filter(booking=booking, transaction__isnull=True).aggregate(total=Sum("amount"))["total"] or Decimal("0")
+        if amount > booking.dues - pending:
+            raise ValidationError(f"Amount exceeds the uncollected customer balance of ₹{booking.dues - pending}.")
+        serializer.save(site=booking.site, created_by=self.request.user)
+
+    @action(detail=False, methods=["get"], url_path="daily-summary")
+    def daily_summary(self, request):
+        require_roles(request, O, M, S)
+        try:
+            site_id = int(request.query_params["site"])
+            day = date.fromisoformat(request.query_params["date"])
+        except (KeyError, ValueError):
+            raise ValidationError("Select a site and date.")
+        self.check_site(Site.objects.get(pk=site_id))
+        qs = self.get_queryset().filter(site_id=site_id, date=day)
+        receipts = [{"id": c.id, "customer": c.booking.customer.name, "phone": c.booking.customer.phone,
+            "home": c.booking.unit.unit_no, "amount": c.amount, "method": c.method,
+            "notes": c.notes, "entered_by": c.created_by.username if c.created_by_id else "—",
+            "handed_over": bool(c.handover_id)} for c in qs]
+        totals = qs.aggregate(total=Sum("amount"))["total"] or Decimal("0")
+        expenses = list(Transaction.objects.filter(site_id=site_id, date=day, kind="out").order_by("-id").values(
+            "category", "amount", "status", "remarks", "method", "created_by_id",
+            "created_by__username", "created_by__first_name", "created_by__last_name"))
+        for expense in expenses:
+            name = " ".join(part for part in (expense["created_by__first_name"], expense["created_by__last_name"]) if part)
+            expense["used_by"] = name or expense["created_by__username"] or "Unknown"
+        manager_receipts = (CashHandover.objects.filter(site_id=site_id, date=day,
+            status=CashHandover.Status.WITH_MANAGER, forwarded_batches__isnull=True)
+            if user_role(request.user) == M else CashHandover.objects.none())
+        manager_received_total = manager_receipts.aggregate(total=Sum("amount"))["total"] or Decimal("0")
+        manager_cash_expense_total = (Transaction.objects.filter(site_id=site_id, date=day, kind="out", method="cash", status="approved", created_by__profile__role=M).aggregate(total=Sum("amount"))["total"] or Decimal("0")) if user_role(request.user) == M else Decimal("0")
+        sales_cash_expense_total = sum((e["amount"] for e in expenses if e["status"] == "approved" and e["method"] == "cash" and e["created_by_id"] == request.user.id), Decimal("0")) if user_role(request.user) == S else Decimal("0")
+        return Response({"collections": receipts, "collection_total": totals, "expenses": expenses,
+            "expense_total": sum((e["amount"] for e in expenses if e["status"] == "approved"), Decimal("0")),
+            "cash_expense_total": sum((e["amount"] for e in expenses if e["status"] == "approved" and e["method"] == "cash"), Decimal("0")),
+            "manager_receipts": [{"id": h.id, "manager": h.manager.get_full_name() or h.manager.username if h.manager_id else "—", "entered_by": h.created_by.username if h.created_by_id else "—", "payments": h.collections.count(), "amount": h.amount} for h in manager_receipts],
+            "manager_cash_received_total": manager_received_total,
+            "manager_cash_expense_total": manager_cash_expense_total,
+            "sales_cash_expense_total": sales_cash_expense_total,
+            "pending_expense_total": sum((e["amount"] for e in expenses if e["status"] == "pending"), Decimal("0"))})
 
 
 class CustomerSitesView(APIView):
@@ -420,6 +608,7 @@ class MeView(APIView):
                 profile.customer_id = customer_id
                 profile.save(update_fields=["customer"])
         return Response({
+            "id": request.user.id,
             "username": request.user.username,
             "name": request.user.first_name,
             "role": user_role(request.user),

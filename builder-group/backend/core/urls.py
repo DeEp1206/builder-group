@@ -12,6 +12,8 @@ router.register("visits", views.VisitViewSet)
 router.register("bookings", views.BookingViewSet)
 router.register("installments", views.InstallmentViewSet)
 router.register("transactions", views.TransactionViewSet)
+router.register("cash-handovers", views.CashHandoverViewSet)
+router.register("cash-collections", views.CashCollectionViewSet)
 
 urlpatterns = [
     path("customer-sites/", views.CustomerSitesView.as_view()),

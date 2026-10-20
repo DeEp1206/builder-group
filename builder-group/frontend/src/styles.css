@@ -124,6 +124,56 @@ input, select, textarea { padding: 8px 10px; border: 1px solid var(--line); bord
 .tag.out, .tag.not_interested { background: #f6e0dd; color: var(--bad); }
 .tag.delayed, .tag.overdue { background: #f6e0dd; color: var(--bad); }
 .tag.scheduled { background: #e6efe9; color: #286c58; }
+.handover-status { display: inline-block; padding: 5px 9px; border-radius: 12px; background: #fff1c2; color: #73550b; font-size: .8rem; font-weight: 700; white-space: nowrap; }
+.daily-cash-filters { display: flex; gap: 12px; align-items: end; }
+.daily-cash-filters label, .daily-handover-form label { display: grid; gap: 6px; color: var(--muted); font-size: .86rem; font-weight: 600; }
+.daily-cash-filters select, .daily-cash-filters input, .daily-handover-form select { min-width: 190px; }
+.daily-cash-totals { margin-top: 16px; }
+.daily-cash-form, .daily-handover-form { margin: 16px 0; }
+.daily-cash-form h3, .daily-handover-form h3, .daily-expenses h3 { grid-column: 1 / -1; margin: 0; }
+.daily-cash-form button, .daily-handover-form button { align-self: end; }
+.daily-cash-page .resource-table-wrap { margin: 16px 0; }
+.daily-cash-page .resource-table-wrap h3 { margin: 0; padding: 16px; }
+.daily-cash-page .resource-table-wrap h3 small { color: var(--muted); font-size: .8rem; font-weight: 400; }
+.daily-cash-page { max-width: 1600px; }
+.daily-cash-heading { align-items: center; gap: 20px; margin-bottom: 18px; }
+.daily-cash-eyebrow { display: block; margin-bottom: 6px; color: #b07b20; font-size: .7rem; font-weight: 800; letter-spacing: .16em; }
+.daily-cash-filters { padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); box-shadow: 0 5px 18px rgba(21, 42, 36, .05); }
+.cash-flow-steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin: 14px 0; }
+.cash-flow-step { display: flex; align-items: center; gap: 11px; min-height: 64px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 11px; background: var(--card); color: var(--ink); }
+.cash-flow-step span { display: grid; flex: 0 0 30px; width: 30px; height: 30px; place-items: center; border-radius: 50%; background: #1d4b40; color: #fff; font-size: .82rem; font-weight: 800; }
+.cash-flow-step strong { font-size: .88rem; line-height: 1.4; }
+.daily-cash-totals { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 14px 0 18px; }
+.daily-cash-totals article { display: grid; gap: 7px; padding: 17px 18px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); box-shadow: 0 5px 18px rgba(21, 42, 36, .045); }
+.daily-cash-totals article > span { color: var(--muted); font-size: .84rem; font-weight: 700; }
+.daily-cash-totals article > strong { font-size: 1.55rem; line-height: 1.15; }
+.daily-cash-totals article > small { color: var(--muted); font-size: .78rem; }
+.daily-cash-totals .cash-total-in > strong { color: #286c58; }
+.daily-cash-totals .cash-total-out > strong { color: #b04f3f; }
+.daily-cash-totals .cash-total-net { border-top: 3px solid #d5a13a; }
+.cash-entry-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 14px; margin: 16px 0; align-items: stretch; }
+.cash-action-card { align-content: start; gap: 13px; margin: 0; padding: 18px; border-radius: 12px; box-shadow: 0 7px 24px rgba(21, 42, 36, .06); }
+.cash-action-heading { display: flex; grid-column: 1 / -1; align-items: center; gap: 12px; padding-bottom: 12px; border-bottom: 1px solid #e8ece8; }
+.cash-action-heading h3 { margin: 0; }
+.cash-action-heading p { margin: 4px 0 0; color: var(--muted); font-size: .82rem; line-height: 1.45; }
+.cash-action-icon { display: grid; flex: 0 0 36px; width: 36px; height: 36px; place-items: center; border-radius: 10px; background: #e7f0eb; color: #245b4c; font-size: 1.2rem; font-weight: 800; }
+.daily-expense-form .cash-action-icon { background: #fbf0df; color: #a56b16; }
+.cash-action-card button { justify-self: start; min-height: 42px; margin: 0; }
+.daily-cash-page .resource-table-wrap { overflow: hidden; margin: 16px 0; border: 1px solid var(--line); border-radius: 12px; background: var(--card); box-shadow: 0 5px 18px rgba(21, 42, 36, .04); }
+.daily-cash-page .resource-table-wrap h3 { border-bottom: 1px solid #e8ece8; background: #fbfcfa; }
+.daily-cash-page .table-scroll { overflow-x: auto; }
+.daily-cash-page table { min-width: 680px; }
+.daily-cash-page th { white-space: nowrap; }
+.daily-cash-page td { vertical-align: middle; }
+.daily-handover-form { grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); align-items: end; margin: 18px 0; padding: 18px; border: 1px solid #cfdcd6; border-left: 4px solid #245b4c; border-radius: 12px; box-shadow: 0 7px 24px rgba(21, 42, 36, .055); }
+.daily-handover-form .cash-action-heading { grid-column: 1 / -1; }
+.daily-handover-form > .muted { grid-column: 1 / -1; margin: 0; }
+.daily-handover-form button { justify-self: start; min-height: 42px; margin: 0; }
+@media (max-width: 800px) { .daily-cash-filters { align-items: stretch; flex-direction: column; } .daily-cash-filters select, .daily-cash-filters input { min-width: 0; } }
+@media (max-width: 800px) { .cash-flow-steps, .daily-cash-totals { grid-template-columns: 1fr; } .daily-cash-heading { align-items: stretch; flex-direction: column; } .daily-cash-filters { width: 100%; } .cash-entry-grid { grid-template-columns: 1fr; } }
+.handover-with_manager { background: #e6efe9; color: #286c58; }
+.handover-pending_owner { background: #f6e7c7; color: #73550b; }
+.handover-complete { background: #dcefe3; color: #2f7d4f; }
 
 .bar { display: inline-block; width: 90px; height: 8px; background: #dfe3e7; border-radius: 4px; vertical-align: middle; overflow: hidden; margin-right: 6px; }
 .bar i { display: block; height: 100%; background: var(--steel); }
